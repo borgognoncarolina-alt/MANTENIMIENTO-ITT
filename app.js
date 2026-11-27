@@ -440,9 +440,11 @@ async function submitRegistro(f) {
   if (ok && avisoFotos) toast(avisoFotos, true);
   return ok;
 }
-function viewRegistrar() {
-  return `<h1>Registrar mantenimiento</h1>
-  <div class="card"><form id="regPage" data-form="registro">${registroFormHtml()}
+// #registrar/<id del equipo> abre el formulario con el equipo ya elegido (QR pegado en cada máquina).
+function viewRegistrar(eqId) {
+  const eq = eqId && byId('equipos', decodeURIComponent(eqId));
+  return `<h1>Registrar mantenimiento${eq ? ' · ' + esc(eq.nombre) : ''}</h1>
+  <div class="card"><form id="regPage" data-form="registro">${registroFormHtml(eq ? { equipo_id: eq.id } : {})}
     <div class="dlg-actions"><button class="btn primary">Guardar registro</button></div></form></div>
   <p class="small muted">Preventivo: cumple una tarea del plan (R.055). Correctivo: reparación de una falla; queda en el historial del equipo y no suma al % de cumplimiento.</p>`;
 }
