@@ -418,26 +418,26 @@ async function submitRegistro(f) {
     if (eq && eq.estado !== d.estado_final) ops.push({ table: 'equipos', row: { id: eq.id, estado: d.estado_final } });
   }
   const archivos = f.fotos ? [...f.fotos.files].slice(0, MAX_FOTOS) : [];
+  let avisoFotos = '';
   if (archivos.length) {
     const btns = [...f.querySelectorAll('button')]; btns.forEach(b => (b.disabled = true));
-    const ids = [];
-    try {
-      for (let i = 0; i < archivos.length; i++) {
-        toast(`Subiendo foto ${i + 1} de ${archivos.length}…`);
+    // Las fotos son opcionales: si alguna no sube, el registro se guarda igual con las que sí subieron.
+    const ids = []; let fallidas = 0;
+    for (let i = 0; i < archivos.length; i++) {
+      toast(`Subiendo foto ${i + 1} de ${archivos.length}…`);
+      try {
         const data = await reducirFoto(archivos[i]);
         ids.push(await backend.uploadFoto(data, `${d.fecha}_${nombreEq(d.equipo_id)}_${i + 1}.jpg`.replace(/[\\/:*?"<>|]/g, '-')));
-      }
-    } catch (e) {
-      btns.forEach(b => (b.disabled = false));
-      toast('No se pudo subir la foto: ' + e.message + '. El registro no se guardó; probá de nuevo.', true);
-      return false;
+      } catch (e) { fallidas++; console.warn('Foto no subida', e); }
     }
     btns.forEach(b => (b.disabled = false));
     reg.fotos = ids.join(',');
+    avisoFotos = fallidas ? (fallidas === archivos.length ? 'No se pudieron subir las fotos, pero el registro se guardó igual.' : `No se pudieron subir ${fallidas} de ${archivos.length} fotos; el registro se guardó con las demás.`) : '';
   }
   ops.unshift({ table: 'registros', row: reg });
   const ok = await save(ops, 'Registro ' + d.tipo.toLowerCase(), nombreEq(d.equipo_id) + ' · ' + fmt(d.fecha));
   if (ok && d.afecta_producto) toast('Registrado. Avisá a Calidad para evaluar el producto afectado.');
+  if (ok && avisoFotos) toast(avisoFotos, true);
   return ok;
 }
 function viewRegistrar() {
