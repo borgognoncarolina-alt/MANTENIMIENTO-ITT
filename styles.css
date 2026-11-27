@@ -142,3 +142,9 @@ dialog::backdrop { background: rgba(20, 30, 50, .45); }
   .print-head > div:last-child { border-right: 0; }
   .approvals { grid-template-columns: repeat(3, 1fr); }
 }
+
+/* Fotos de los registros */
+.fotos { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.fotos img { object-fit: cover; border-radius: 6px; border: 1px solid var(--line); background: #eceff3; display: block; }
+.foto-prev img { width: 84px; height: 84px; }
+.foto-prev:empty { display: none; }

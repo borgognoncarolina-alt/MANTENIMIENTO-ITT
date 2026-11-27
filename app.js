@@ -78,7 +78,39 @@ const backend = {
       if (!j.ok) throw new Error(j.error || 'Error del servidor');
     } else this.persistLocal();
   },
+  async uploadFoto(data, nombre) {
+    const r = await fetch(apiUrl(), { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ op: 'foto', data, nombre, mime: 'image/jpeg' }) });
+    const j = await r.json();
+    if (!j.ok) throw new Error(j.error || 'Error del servidor');
+    return j.id;
+  },
 };
+
+/* ---------- fotos ---------- */
+// Achica la foto en el celular (lado mayor 1600 px, JPEG) antes de subirla. Devuelve base64 sin encabezado.
+function reducirFoto(file, max = 1600, calidad = 0.75) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, max / Math.max(img.width, img.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      resolve(c.toDataURL('image/jpeg', calidad).split(',')[1]);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('No se pudo leer la imagen ' + file.name)); };
+    img.src = url;
+  });
+}
+const fotoIds = r => (r && r.fotos ? r.fotos.split(',').filter(Boolean) : []);
+const fotoVer = id => 'https://drive.google.com/file/d/' + encodeURIComponent(id) + '/view';
+const fotoMini = (id, sz = 240) => 'https://drive.google.com/thumbnail?id=' + encodeURIComponent(id) + '&sz=w' + sz;
+function fotosHtml(r, sz = 160) {
+  const ids = fotoIds(r);
+  return ids.length ? `<div class="fotos">${ids.map(id => `<a href="${fotoVer(id)}" target="_blank" rel="noopener" title="Ver foto"><img src="${fotoMini(id, sz * 2)}" alt="Foto" loading="lazy" style="width:${sz}px;height:${sz}px"></a>`).join('')}</div>` : '';
+}
 
 function requireUser() {
   if (!currentUser()) { toast('Elegí tu usuario arriba a la derecha antes de cargar datos.', true); $('#userSel').focus(); return false; }
@@ -241,7 +273,7 @@ function viewInicio() {
       ${legales.length ? `<ul class="clean">${legales.map(x => `<li><a href="#equipo/${x.e.id}">${esc(x.e.nombre)}</a><span class="pill ${x.s.st}">${x.s.txt}${x.s.ult && x.s.ult.vencimiento ? ' · ' + fmt(x.s.ult.vencimiento) : ''}</span></li>`).join('')}</ul>` : '<p class="muted">No hay equipos marcados con requisito legal.</p>'}
     </div>
     <div class="card"><h2>Últimos registros</h2>
-      ${recientes.length ? `<ul class="clean">${recientes.map(r => `<li><span>${fmt(r.fecha)} · <b>${esc(nombreEq(r.equipo_id))}</b> · ${esc(r.tipo)}</span><span class="small muted">${esc(r.cargado_por)}</span></li>`).join('')}</ul>` : '<p class="muted">Todavía no hay registros.</p>'}
+      ${recientes.length ? `<ul class="clean">${recientes.map(r => `<li><span>${fmt(r.fecha)} · <b>${esc(nombreEq(r.equipo_id))}</b> · ${esc(r.tipo)}${fotoIds(r).length ? ' · 📷 ' + fotoIds(r).length : ''}</span><span class="small muted">${esc(r.cargado_por)}</span></li>`).join('')}</ul>` : '<p class="muted">Todavía no hay registros.</p>'}
     </div>
   </div>`;
 }
@@ -336,6 +368,8 @@ function registroFormHtml(p = {}) {
     <label class="full"><span class="lbl-det">Observaciones</span><textarea name="detalle" placeholder="Qué se hizo, repuestos, hallazgos…"></textarea></label>
     <label class="chk corr-only full"><input type="checkbox" name="afecta_producto" value="1"> La falla pudo afectar el producto (avisar a Calidad)</label>
     <label class="corr-only">Estado del equipo después<select name="estado_final"><option>Operativo</option><option>Fuera de servicio</option></select></label>
+    ${backend.remote() ? `<label class="full">Fotos (opcional)<input type="file" name="fotos" accept="image/*" multiple><span class="small muted">Podés sacar la foto con la cámara o elegirla de la galería. Hasta ${MAX_FOTOS} fotos.</span></label>
+    <div class="full fotos foto-prev"></div>` : ''}
   </div>`;
 }
 function bindRegistroForm(f, pref = {}) {
@@ -352,12 +386,22 @@ function bindRegistroForm(f, pref = {}) {
   };
   f.equipo_id.addEventListener('change', () => { f.tarea_id.value = ''; upd(); });
   f.tipo.addEventListener('change', upd);
+  if (f.fotos) f.fotos.addEventListener('change', () => {
+    const prev = f.querySelector('.foto-prev');
+    prev.querySelectorAll('img').forEach(i => URL.revokeObjectURL(i.src));
+    const fs = [...f.fotos.files];
+    if (fs.length > MAX_FOTOS) toast(`Se van a subir solo las primeras ${MAX_FOTOS} fotos.`, true);
+    prev.innerHTML = fs.slice(0, MAX_FOTOS).map(x => `<img src="${URL.createObjectURL(x)}" alt="">`).join('');
+  });
   if (!pref.tarea_id) f.fecha.addEventListener('change', () => { if (f.fecha.value) { f.anio.value = f.fecha.value.slice(0, 4); f.mes_plan.value = String(Number(f.fecha.value.slice(5, 7))); } });
   upd();
 }
+const MAX_FOTOS = 6;
 async function submitRegistro(f) {
   const d = Object.fromEntries(new FormData(f));
+  delete d.fotos;
   if (d.tipo === 'Preventivo' && !d.tarea_id) { toast('Elegí la tarea del plan (o registrá como correctivo).', true); return false; }
+  if (!requireUser()) return false;
   const ops = [];
   const reg = {
     id: uid(), fecha: d.fecha, tipo: d.tipo, equipo_id: d.equipo_id, realizado_por: d.realizado_por, detalle: d.detalle || '',
@@ -372,6 +416,24 @@ async function submitRegistro(f) {
     Object.assign(reg, { tarea_id: '', mes_plan: '', anio: d.fecha.slice(0, 4), afecta_producto: d.afecta_producto ? '1' : '', estado_final: d.estado_final });
     const eq = byId('equipos', d.equipo_id);
     if (eq && eq.estado !== d.estado_final) ops.push({ table: 'equipos', row: { id: eq.id, estado: d.estado_final } });
+  }
+  const archivos = f.fotos ? [...f.fotos.files].slice(0, MAX_FOTOS) : [];
+  if (archivos.length) {
+    const btns = [...f.querySelectorAll('button')]; btns.forEach(b => (b.disabled = true));
+    const ids = [];
+    try {
+      for (let i = 0; i < archivos.length; i++) {
+        toast(`Subiendo foto ${i + 1} de ${archivos.length}…`);
+        const data = await reducirFoto(archivos[i]);
+        ids.push(await backend.uploadFoto(data, `${d.fecha}_${nombreEq(d.equipo_id)}_${i + 1}.jpg`.replace(/[\\/:*?"<>|]/g, '-')));
+      }
+    } catch (e) {
+      btns.forEach(b => (b.disabled = false));
+      toast('No se pudo subir la foto: ' + e.message + '. El registro no se guardó; probá de nuevo.', true);
+      return false;
+    }
+    btns.forEach(b => (b.disabled = false));
+    reg.fotos = ids.join(',');
   }
   ops.unshift({ table: 'registros', row: reg });
   const ok = await save(ops, 'Registro ' + d.tipo.toLowerCase(), nombreEq(d.equipo_id) + ' · ' + fmt(d.fecha));
@@ -462,7 +524,7 @@ function tablaRegistros(regs, conEquipo) {
   ${regs.map(r => { const t = byId('tareas', r.tarea_id); return `<tr class="${regValido(r) ? '' : 'anulado'}"><td>${fmt(r.fecha)}</td>${conEquipo ? `<td><a href="#equipo/${r.equipo_id}">${esc(nombreEq(r.equipo_id))}</a></td>` : ''}
     <td>${esc(r.tipo)}${yes(r.afecta_producto) ? ' <span class="pill bad">Afecta producto</span>' : ''}</td>
     <td>${t ? esc(t.descripcion) + ` <span class="small muted">(${MESES[Number(r.mes_plan) - 1] || ''} ${esc(r.anio)})</span>` : ''}</td>
-    <td>${esc(r.detalle)}</td><td>${esc(r.realizado_por)}</td><td class="small">${esc(r.cargado_por)}<br><span class="muted">${fmtTs(r.creado)}</span></td>
+    <td>${esc(r.detalle)}${fotosHtml(r, 56)}</td><td>${esc(r.realizado_por)}</td><td class="small">${esc(r.cargado_por)}<br><span class="muted">${fmtTs(r.creado)}</span></td>
     <td>${regValido(r) ? `<button class="btn sm danger" data-act="anular" data-tabla="registros" data-id="${r.id}">Anular</button>` : `<span class="small muted">Anulado por ${esc(r.anulado_por)}: ${esc(r.motivo_anulacion)}</span>`}</td></tr>`; }).join('')}
   </tbody></table></div>`;
 }
@@ -604,7 +666,7 @@ const ACTIONS = {
     const r = byId('registros', d.id), t = byId('tareas', r.tarea_id);
     openDialog('Registro de mantenimiento', `<p><b>${esc(nombreEq(r.equipo_id))}</b><br>${esc(t ? t.descripcion : '')}</p>
       <p>Plan: ${MESES[r.mes_plan - 1]} ${esc(r.anio)} · Realizado: <b>${fmt(r.fecha)}</b> por ${esc(r.realizado_por)}</p>
-      <p>${esc(r.detalle) || '<span class="muted">Sin observaciones</span>'}</p><p class="small muted">Cargado por ${esc(r.cargado_por)} el ${fmtTs(r.creado)}</p>
+      <p>${esc(r.detalle) || '<span class="muted">Sin observaciones</span>'}</p>${fotosHtml(r, 110)}<p class="small muted">Cargado por ${esc(r.cargado_por)} el ${fmtTs(r.creado)}</p>
       <button type="button" class="btn sm danger" data-act="anular" data-tabla="registros" data-id="${r.id}">Anular este registro</button>`, null);
   },
   verCorr: d => {
@@ -734,8 +796,8 @@ const ACTIONS = {
     downloadFile('R055-plan-' + anio + '.csv', csv(rows), 'text/csv');
   },
   exportRegistros: () => {
-    const rows = [['Fecha', 'Equipo', 'Tipo', 'Tarea', 'Mes plan', 'Año plan', 'Detalle', 'Realizó', 'Cargó', 'Cargado el', 'Afecta producto', 'Anulado', 'Motivo anulación']];
-    filtrarHist().forEach(r => rows.push([fmt(r.fecha), nombreEq(r.equipo_id), r.tipo, (byId('tareas', r.tarea_id) || {}).descripcion || '', MESES[r.mes_plan - 1] || '', r.anio, r.detalle, r.realizado_por, r.cargado_por, fmtTs(r.creado), yes(r.afecta_producto) ? 'Sí' : '', yes(r.anulado) ? 'Sí' : '', r.motivo_anulacion]));
+    const rows = [['Fecha', 'Equipo', 'Tipo', 'Tarea', 'Mes plan', 'Año plan', 'Detalle', 'Realizó', 'Cargó', 'Cargado el', 'Afecta producto', 'Anulado', 'Motivo anulación', 'Fotos']];
+    filtrarHist().forEach(r => rows.push([fmt(r.fecha), nombreEq(r.equipo_id), r.tipo, (byId('tareas', r.tarea_id) || {}).descripcion || '', MESES[r.mes_plan - 1] || '', r.anio, r.detalle, r.realizado_por, r.cargado_por, fmtTs(r.creado), yes(r.afecta_producto) ? 'Sí' : '', yes(r.anulado) ? 'Sí' : '', r.motivo_anulacion, fotoIds(r).map(fotoVer).join(' ')]));
     downloadFile('registros-mantenimiento-' + today() + '.csv', csv(rows), 'text/csv');
   },
   exportEquipos: () => {

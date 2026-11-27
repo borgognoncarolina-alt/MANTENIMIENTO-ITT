@@ -24,6 +24,7 @@ function doPost(e) {
   lock.waitLock(30000);
   try {
     var req = JSON.parse(e.postData.contents);
+    if (req.op === 'foto') return json(guardarFoto(req));
     var ss = SpreadsheetApp.getActiveSpreadsheet();
     if (req.op === 'bulk') {
       // Agrupa por tabla para escribir rápido.
@@ -38,6 +39,31 @@ function doPost(e) {
   } finally {
     lock.releaseLock();
   }
+}
+
+/**
+ * Guarda una foto (JPEG en base64) en la carpeta "Mantenimiento ITT – Fotos" de Google Drive.
+ * El archivo queda visible para quien tenga el enlace, así la web puede mostrar la miniatura.
+ */
+function guardarFoto(req) {
+  if (!req.data) throw new Error('Foto vacía');
+  var bytes = Utilities.base64Decode(req.data);
+  if (bytes.length > 8 * 1024 * 1024) throw new Error('La foto es demasiado grande');
+  var blob = Utilities.newBlob(bytes, req.mime || 'image/jpeg', req.nombre || ('foto-' + Date.now() + '.jpg'));
+  var file = carpetaFotos().createFile(blob);
+  try { file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW); } catch (e) {}
+  return { ok: true, id: file.getId() };
+}
+
+function carpetaFotos() {
+  var props = PropertiesService.getScriptProperties();
+  var id = props.getProperty('FOTOS_FOLDER_ID');
+  if (id) {
+    try { var f = DriveApp.getFolderById(id); if (!f.isTrashed()) return f; } catch (e) {}
+  }
+  var folder = DriveApp.createFolder('Mantenimiento ITT – Fotos');
+  props.setProperty('FOTOS_FOLDER_ID', folder.getId());
+  return folder;
 }
 
 /** Ejecutar una vez a mano (opcional): crea todas las hojas. */
